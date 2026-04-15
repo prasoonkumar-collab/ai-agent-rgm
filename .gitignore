@@ -1,0 +1,63 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.env
+.env.*
+.venv
+env/
+venv/
+
+# Django
+*.sqlite3
+static/
+media/
+application/migrations/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+
+# Editor / IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Claude AI editor files
+.claude/
+
+# Screenshots and local assets
+Screenshot*.png
+*.png
+*.jpg
+*.jpeg
+*.gif
+
+# Excel / data files (contain source data, not for repo)
+# *.xlsx
+# *.xls
+# *.csv
+
+# Dev utility scripts (local only)
+# read_excel.py
+# read_excel_output.py
+
+# # #static files
+# # staticfiles/*
+
+# app.yaml
+
+# authentication/migrations/
+# local_volume/*

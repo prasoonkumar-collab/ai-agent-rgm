@@ -1,0 +1,28 @@
+client: Coke Masked 1
+app_config:
+  django_app_name: coke_pricing
+  api_version: v1
+database_schema:
+  Product:
+    description: Master table for all Coke Masked SKUs
+    fields:
+      sku_name: CharField(max_length=255, unique=True)
+      category: CharField(max_length=100)
+      baseline_unit_cost: DecimalField(max_digits=10, decimal_places=2)
+  PricingRecord:
+    description: Transactional table storing regional pricing and promos
+    fields:
+      product: ForeignKey(Product, on_delete=models.CASCADE, related_name="pricing_records")
+      region: CharField(max_length=100)
+      channel: CharField(max_length=100)
+      base_price: DecimalField(max_digits=10, decimal_places=2)
+      promo_discount_pct: DecimalField(max_digits=5, decimal_places=4)
+      final_shelf_price: DecimalField(max_digits=10, decimal_places=2)
+      recorded_date: DateField()
+required_endpoints:
+  - method: GET
+    url: /api/v1/coke/prices/
+    description: List all pricing records with query parameter filtering for region and channel.
+  - method: POST
+    url: /api/v1/coke/simulate-margin/
+    description: Accepts base_price and promo_discount_pct. Returns projected final_shelf_price and net_margin_pct.

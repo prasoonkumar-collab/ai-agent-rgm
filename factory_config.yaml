@@ -1,0 +1,11 @@
+# This file registers all existing pricing backends you've built.
+# The AI uses these as "Golden Templates" to learn from.
+
+templates:
+  # The identifier (e.g., "rich_foods") mapped to the generated Blueprint YAML.
+  rich_foods: "blueprints/rich_foods_architecture.yaml"
+
+# Where should the AI save new backends by default?
+# You can use the {tenant_name} variable.
+output_settings:
+  default_target_dir: "../{tenant_name}-backend"

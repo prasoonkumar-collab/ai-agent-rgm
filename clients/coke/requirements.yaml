@@ -1,0 +1,265 @@
+# ============================================================================
+# COKE (Coca-Cola) — Tenant Requirements
+# ============================================================================
+# This file defines the complete requirements for the Coke pricing backend.
+# It will be parsed by the requirements_parser to produce NormalizedRequirements.
+
+client: "coke"
+
+app_config:
+  django_app_name: "application"
+  project_name: "coke_pricing_backend"
+  api_version: "v1"
+
+# ----------------------------------------------------------------------------
+# Database Schema — Django ORM Models
+# ----------------------------------------------------------------------------
+database_schema:
+  BaseScenario:
+    description: "Metadata for a base scenario (Step 1). Stores filter selections, impact period, KPI rollups."
+    fields:
+      id: "UUIDField(primary_key=True, default=uuid.uuid4, editable=False)"
+      scenario_name: "CharField(max_length=255, unique=True)"
+      created_by: "ForeignKey(Users, on_delete=DO_NOTHING, null=True)"
+      created_on: "DateTimeField(auto_now_add=True)"
+      updated_on: "DateTimeField(auto_now=True)"
+      status: "IntegerField(choices=STATUS_CHOICES, default=1)"
+      # Geo filters
+      channel: "TextField(blank=True, default='')"
+      retailer: "TextField(blank=True, default='')"
+      # Product filters
+      category: "TextField(blank=True, default='')"
+      brand: "TextField(blank=True, default='')"
+      package_type: "TextField(blank=True, default='')"
+      pack_size: "TextField(blank=True, default='')"
+      upc: "TextField(blank=True, default='')"
+      # Impact period
+      start_year: "IntegerField(null=True, blank=True)"
+      start_week: "IntegerField(null=True, blank=True)"
+      # KPI rollups
+      total_gross_revenue: "FloatField(null=True, blank=True)"
+      total_gross_margin_pct: "FloatField(null=True, blank=True)"
+      total_units: "FloatField(null=True, blank=True)"
+      total_net_revenue: "FloatField(null=True, blank=True)"
+      spend_pct_revenue: "FloatField(null=True, blank=True)"
+      l1_contribution_margin_pct: "FloatField(null=True, blank=True)"
+      # Blob reference
+      input_csv_blob_path: "CharField(max_length=1000, blank=True)"
+
+  PriceScenario:
+    description: "Child scenario (Step 2). Stores KPI rollups + year1/year2 output CSV paths."
+    fields:
+      id: "UUIDField(primary_key=True, default=uuid.uuid4, editable=False)"
+      base_scenario: "ForeignKey(BaseScenario, on_delete=CASCADE, related_name=price_scenarios)"
+      scenario_name: "CharField(max_length=255)"
+      created_by: "ForeignKey(Users, on_delete=DO_NOTHING, null=True)"
+      created_on: "DateTimeField(auto_now_add=True)"
+      updated_on: "DateTimeField(auto_now=True)"
+      status: "IntegerField(choices=STATUS_CHOICES, default=1)"
+      # Blob references
+      output_csv_blob_path: "CharField(max_length=1000, blank=True)"
+      output_csv_blob_path_year2: "CharField(max_length=1000, blank=True)"
+      # KPI rollups
+      total_gross_revenue: "FloatField(null=True, blank=True)"
+      gross_revenue_change_pct: "FloatField(null=True, blank=True)"
+      total_units: "FloatField(null=True, blank=True)"
+      total_units_change_pct: "FloatField(null=True, blank=True)"
+      total_gross_margin_pct: "FloatField(null=True, blank=True)"
+      total_gross_margin_change_pct: "FloatField(null=True, blank=True)"
+      total_net_revenue: "FloatField(null=True, blank=True)"
+      total_net_revenue_pct_change: "FloatField(null=True, blank=True)"
+      spend_pct_revenue: "FloatField(null=True, blank=True)"
+      spend_pct_revenue_change: "FloatField(null=True, blank=True)"
+      l1_contribution_margin_pct: "FloatField(null=True, blank=True)"
+      l1_contribution_margin_pct_change: "FloatField(null=True, blank=True)"
+
+# ----------------------------------------------------------------------------
+# Required Endpoints
+# ----------------------------------------------------------------------------
+required_endpoints:
+  # Scenario Library
+  - method: "GET"
+    url: "/api/getAllScenariosData"
+    description: "List all base scenarios with nested child scenarios"
+    auth_required: true
+
+  - method: "DELETE"
+    url: "/api/deleteBaseScenario"
+    description: "Hard delete a base scenario and its children"
+    request_body:
+      base_scenario_name: "string"
+      username: "string"
+
+  - method: "DELETE"
+    url: "/api/deletePriceScenario"
+    description: "Hard delete a price scenario"
+    request_body:
+      base_scenario_name: "string"
+      price_scenario_name: "string"
+      username: "string"
+
+  - method: "GET"
+    url: "/api/getBaseScenarioStatus"
+    description: "Get status of base scenario"
+    query_params:
+      base_scenario_name: "string"
+
+  - method: "GET"
+    url: "/api/getPriceScenarioStatus"
+    description: "Get status of price scenario"
+    query_params:
+      base_scenario_name: "string"
+      price_scenario_name: "string"
+
+  # Step 1 — Create Base Scenario
+  - method: "POST"
+    url: "/api/checkBaseScenarioNameUniqueness"
+    description: "Check if scenario name is unique"
+    request_body:
+      base_scenario_name: "string"
+
+  - method: "POST"
+    url: "/api/getFilterOptions"
+    description: "Cascading dropdown filter options"
+
+  - method: "GET"
+    url: "/api/getWeekOptions"
+    description: "Get next 52 week options"
+
+  - method: "POST"
+    url: "/api/createBaseScenario"
+    description: "Create base scenario and start background CSV build"
+    request_body:
+      base_scenario_name: "string"
+      start_year: "int"
+      start_week: "int"
+
+  # Step 2 — Create Price Scenario
+  - method: "POST"
+    url: "/api/checkPriceScenarioNameUniqueness"
+    description: "Check price scenario name uniqueness within base"
+    request_body:
+      base_scenario_name: "string"
+      price_scenario_name: "string"
+
+  - method: "POST"
+    url: "/api/getDataTemplate"
+    description: "Get price input template grid"
+    request_body:
+      id: "uuid"
+
+  - method: "POST"
+    url: "/api/createPriceScenario"
+    description: "Create price scenario and start background calculation"
+    request_body:
+      id: "uuid"
+      price_scenario_name: "string"
+      data: "list[dict]"
+
+  # Step 3 — View Outputs
+  - method: "POST"
+    url: "/api/dynamicFilter"
+    description: "Cross-filtered dropdown options for output views"
+    request_body:
+      id: "uuid"
+      price_scenario_id: "uuid"
+
+  - method: "POST"
+    url: "/api/getOutputSummary"
+    description: "KPI summary comparing base vs price scenarios"
+    request_body:
+      id: "uuid"
+      price_scenarios: "list[uuid]"
+
+  - method: "POST"
+    url: "/api/getProductTransferSummary"
+    description: "VTM-based product transfer pivot table"
+    request_body:
+      id: "uuid"
+      price_scenario_id: "uuid"
+      retailer: "string"
+
+  - method: "POST"
+    url: "/api/getChildScenarioRetailers"
+    description: "Distinct retailers in price scenario output"
+    request_body:
+      price_scenario_id: "uuid"
+
+  - method: "POST"
+    url: "/api/downloadPriceScenarioCsv"
+    description: "Download price scenario output as CSV"
+    request_body:
+      price_scenario_id: "uuid"
+
+# ----------------------------------------------------------------------------
+# Formulas
+# ----------------------------------------------------------------------------
+formulas:
+  - name: "price_change"
+    formula: "(new_price / current_price) - 1"
+    inputs: ["new_price", "current_price"]
+    output_column: "price_change"
+
+  - name: "unit_change_delta"
+    formula: "price_change * gross_pe * base_units * (1 + organic_growth) ** year"
+    inputs: ["price_change", "gross_pe", "base_units", "organic_growth", "year"]
+    output_column: "unit_change_delta_v2"
+
+  - name: "new_units"
+    formula: "base_units + unit_change_delta + unit_gain"
+    inputs: ["base_units", "unit_change_delta", "unit_gain"]
+    output_column: "new_units"
+
+  - name: "new_gross_revenue"
+    formula: "new_units * new_price * (1 - retailer_margin_percent)"
+    inputs: ["new_units", "new_price", "retailer_margin_percent"]
+    output_column: "new_gross_revenue"
+
+  - name: "new_trade_spend"
+    formula: "new_gross_revenue * trade_spend_percent"
+    inputs: ["new_gross_revenue", "trade_spend_percent"]
+    output_column: "new_trade_spend"
+
+  - name: "new_net_revenue"
+    formula: "new_gross_revenue - new_trade_spend"
+    inputs: ["new_gross_revenue", "new_trade_spend"]
+    output_column: "new_net_revenue"
+
+  - name: "new_l1_cm"
+    formula: "new_net_revenue - (new_units * variable_cost_per_unit * (1 + variable_cost_increment_pct))"
+    inputs: ["new_net_revenue", "new_units", "variable_cost_per_unit", "variable_cost_increment_pct"]
+    output_column: "new_l1_cm"
+
+  - name: "new_gross_margin"
+    formula: "new_l1_cm - (additional_cost_per_unit * (1 + additional_cost_increment_pct) * new_units)"
+    inputs: ["new_l1_cm", "additional_cost_per_unit", "additional_cost_increment_pct", "new_units"]
+    output_column: "new_gross_margin"
+
+  - name: "new_gross_margin_pct"
+    formula: "new_gross_margin / new_gross_revenue * 100"
+    inputs: ["new_gross_margin", "new_gross_revenue"]
+    output_column: "new_gross_margin_percent"
+
+# ----------------------------------------------------------------------------
+# Validation Rules
+# ----------------------------------------------------------------------------
+validation_rules:
+  - name: "positive_price"
+    condition: "new_price > 0"
+    error_message: "Price must be positive"
+    applies_to: "user_price_input"
+
+  - name: "valid_elasticity"
+    condition: "-10 <= price_elasticity <= 0"
+    error_message: "Elasticity must be between -10 and 0"
+    applies_to: "base_input"
+
+  - name: "valid_margin"
+    condition: "0 <= retailer_margin_percent <= 1"
+    error_message: "Retailer margin must be between 0 and 1"
+    applies_to: "base_input"
+
+  - name: "valid_trade_spend"
+    condition: "0 <= trade_spend_percent <= 1"
+    error_message: "Trade spend percent must be between 0 and 1"
+    applies_to: "base_input"

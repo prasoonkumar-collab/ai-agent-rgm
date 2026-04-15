@@ -1,0 +1,57 @@
+{
+  "data_dictionary": [
+    {
+      "name": "Brand",
+      "data_type": "string",
+      "description": "The brand name under Kellogg's, e.g., 'Frosted Flakes'."
+    },
+    {
+      "name": "Volume",
+      "data_type": "float",
+      "description": "Number of units projected for the scenario."
+    },
+    {
+      "name": "Cost_Per_Unit",
+      "data_type": "float",
+      "description": "Manufacturing cost exactly per unit."
+    },
+    {
+      "name": "List_Price",
+      "data_type": "float",
+      "description": "The base price to exactly charge retailers before trade discounts."
+    },
+    {
+      "name": "Trade_Discount_Pct",
+      "data_type": "float",
+      "description": "Total trade deductions expressed as a percentage value (e.g. 0.05 for 5%)."
+    }
+  ],
+  "math_formulas": [
+    {
+      "kpi_name": "Gross_Revenue",
+      "formula": "Volume * List_Price",
+      "description": "Basic revenue calculation."
+    },
+    {
+      "kpi_name": "Trade_Spend",
+      "formula": "Gross_Revenue * Trade_Discount_Pct",
+      "description": "Calculates the total dollar amount awarded back to retailers as trade."
+    },
+    {
+      "kpi_name": "Net_Revenue",
+      "formula": "Gross_Revenue - Trade_Spend",
+      "description": "Net realized sales after retail deductions."
+    },
+    {
+      "kpi_name": "COGS",
+      "formula": "Volume * Cost_Per_Unit",
+      "description": "Total cost of goods sold."
+    },
+    {
+      "kpi_name": "Gross_Margin",
+      "formula": "Net_Revenue - COGS",
+      "description": "Final profitability absolute dollar."
+    }
+  ],
+  "additional_context": "Kellogg's only evaluates data at the Brand level, not at the individual SKU level. In models.py, do not create a standalone SKU object; map directly to 'Brand'."
+}

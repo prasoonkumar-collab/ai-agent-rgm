@@ -1,0 +1,498 @@
+# ==============================================================================
+# RICH FOODS (Rich Pricing Tool) - ARCHITECTURAL BLUEPRINT (code-accurate)
+# ==============================================================================
+# Source of truth: c:\Users\prasoon.k.dp\Desktop\backend\Agent\rich-pricing-backend
+#
+# This blueprint is intended to be a *faithful* architectural dictionary of the
+# existing backend: models, storage conventions, auth/docs, and API contract.
+
+architecture:
+  framework: django
+  api_layer: django-rest-framework
+  api_style: function-based DRF views (@api_view) with drf-yasg swagger annotations
+  auth:
+    type: azure_ad_bearer_token
+    enforcement: "@is_user_authenticated decorator (can be skipped in DEV/QUALITYCHECK)"
+  docs:
+    swagger_ui_path: "/doc-swagger/"
+    redoc_path: "/doc-redoc/"
+  async_execution:
+    mechanism: python_threading
+    used_for:
+      - base_scenario_build_csv
+      - price_scenario_calculation
+  storage:
+    heavy_rows:
+      format: csv
+      primary_io: DatabricksWorkspace volume_client (read_from_volume/upload_to_volume)
+      folder_conventions:
+        base_prefix: "scenarios/{base_id}_{base_scenario_name}/"
+        base_csv: "scenarios/{base_id}_{base_scenario_name}/base_scenario.csv"
+        base_present_csv: "scenarios/{base_id}_{base_scenario_name}/base_scenario_present.csv"
+        base_absent_csv: "scenarios/{base_id}_{base_scenario_name}/base_scenario_absent.csv"
+        child_prefix: "scenarios/{base_id}_{base_scenario_name}/{price_scenario_id}_{price_scenario_name}/"
+        child_year1_csv: "scenarios/{base_id}_{base_scenario_name}/{price_scenario_id}_{price_scenario_name}/year1.csv"
+        child_year2_csv: "scenarios/{base_id}_{base_scenario_name}/{price_scenario_id}_{price_scenario_name}/year2.csv"
+        vtm_intermediate_csv: "scenarios/{base_id}_{base_scenario_name}/{price_scenario_id}_{price_scenario_name}/vtm_year{year}.csv"
+    blob_helpers:
+      present_in_code: true
+      module: "application.common.cloud_communications.AzureCommunication"
+      note: "Some flows read/write Azure Blob directly; primary scenario flows use DatabricksWorkspace volume IO."
+  db_strategy:
+    summary: "SQL stores scenario metadata + KPI rollups; CSV stores SKU-level rows."
+    kpi_storage: "Scenario Library uses SQL KPI columns; Step 2/3 use CSV reads."
+
+models:
+  BaseScenario:
+    description: "Metadata for a base scenario (Step 1). Filters + impact period + KPI rollups + CSV path."
+    table: "base_scenario_new"
+    primary_key: "UUID (id)"
+    state_machine:
+      field: status
+      states: [0=Deleted, 1=Draft, 2=Processing, 3=Complete, 4=Failed]
+    identity_fields:
+      - id: UUIDField(primary_key=True)
+      - scenario_name: CharField(255, unique=True)
+      - created_by: ForeignKey(authentication.Users, DO_NOTHING, null=True)
+      - created_on: DateTimeField(auto_now_add=True)
+      - updated_on: DateTimeField(auto_now=True)
+    filters:
+      outlet_type: TextField(blank=True, default="")            # single-select stored as text (or "ALL")
+      retailer: TextField(blank=True, default="")              # JSON list string or "ALL"
+      division: TextField(blank=True, default="")              # JSON list string or "ALL"
+      category: TextField(blank=True, default="")              # JSON list string or "ALL"
+      ppg: TextField(blank=True, default="")                   # JSON list string or "ALL"
+      upc: TextField(blank=True, default="")                   # JSON list string or "ALL"
+      sub_segment: TextField(blank=True, default="")           # JSON list string or "ALL"
+      manufacturer: TextField(blank=True, default="")          # JSON list string or "ALL"
+      brand: TextField(blank=True, default="")                 # JSON list string or "ALL"
+    impact_period:
+      - start_year: IntegerField(null=True, blank=True)
+      - start_week: IntegerField(null=True, blank=True)
+    kpi_rollups:
+      - total_gross_revenue: FloatField(null=True, blank=True)
+      - total_gross_margin_pct: FloatField(null=True, blank=True)
+      - total_units: FloatField(null=True, blank=True)
+      - total_net_revenue: FloatField(null=True, blank=True)
+      - spend_pct_revenue: FloatField(null=True, blank=True)
+      - l1_contribution_margin_pct: FloatField(null=True, blank=True)
+    csv_paths:
+      - input_csv_blob_path: CharField(1000, blank=True)       # path to base_scenario.csv (volume/blob)
+
+  PriceScenario:
+    description: "Child scenario (Step 2). Stores KPI rollups + year1/year2 output CSV paths."
+    table: "child_scenario"
+    primary_key: "UUID (id)"
+    foreign_keys:
+      - base_scenario: ForeignKey(BaseScenario, CASCADE, related_name=price_scenarios)
+    state_machine:
+      field: status
+      states: [0=Deleted, 1=Draft, 2=Processing, 3=Completed, 4=Failed]
+    identity_fields:
+      - id: UUIDField(primary_key=True)
+      - scenario_name: CharField(255)
+      - created_by: ForeignKey(authentication.Users, DO_NOTHING, null=True)
+      - created_on: DateTimeField(auto_now_add=True)
+      - updated_on: DateTimeField(auto_now=True)
+    unique_constraint: "(base_scenario, scenario_name)"
+    csv_paths:
+      - output_csv_blob_path: CharField(1000, blank=True)        # year1
+      - output_csv_blob_path_year2: CharField(1000, blank=True)  # year2
+    kpi_rollups:
+      # fields used by Scenario Library + Output Summary comparisons
+      - total_gross_revenue: FloatField(null=True, blank=True)
+      - gross_revenue_change_pct: FloatField(null=True, blank=True)
+      - total_units: FloatField(null=True, blank=True)
+      - total_units_change_pct: FloatField(null=True, blank=True)
+      - total_gross_margin_pct: FloatField(null=True, blank=True)
+      - total_gross_margin_change_pct: FloatField(null=True, blank=True)
+      - total_net_revenue: FloatField(null=True, blank=True)
+      - total_net_revenue_pct_change: FloatField(null=True, blank=True)
+      - spend_pct_revenue: FloatField(null=True, blank=True)
+      - spend_pct_revenue_change: FloatField(null=True, blank=True)
+      - l1_contribution_margin_pct: FloatField(null=True, blank=True)
+      - l1_contribution_margin_pct_change: FloatField(null=True, blank=True)
+
+api_routing:
+  # In rich-pricing-backend, endpoints live at /api/<endpoint_name>
+  # (root urls: path('api/', include('application.urls')))
+  base_prefix: "/api/"
+
+endpoints:
+  # --------------------------------------------------------------------------
+  # Scenario Library
+  # --------------------------------------------------------------------------
+  - path: "/api/getAllScenariosData"
+    method: "GET"
+    auth: required
+    query_params:
+      optional:
+        - outlet_type: list[str]
+        - retailer: list[str]
+        - division: list[str]
+        - category: list[str]
+        - sku: list[str]
+        - upc: list[str]
+        - sub_segment: list[str]
+        - manufacturer: list[str]
+        - brand: list[str]
+        - limit: int (default 50)
+        - offset: int (default 0)
+    behavior:
+      - "Lists BaseScenarios (status > Deleted) from SQL, filters via BaseScenario.covers_filter."
+      - "For each base scenario, returns nested PriceScenarios (status > Deleted) from SQL."
+
+  - path: "/api/deleteBaseScenario"
+    method: "DELETE"
+    auth: required
+    request_body:
+      required: ["base_scenario_name", "username"]
+      example: {"base_scenario_name": "Q1 Walmart", "username": "alice"}
+    behavior:
+      - "Hard deletes BaseScenario and cascade deletes PriceScenarios."
+      - "Deletes associated scenario files from storage."
+
+  - path: "/api/deletePriceScenario"
+    method: "DELETE"
+    auth: required
+    request_body:
+      required: ["base_scenario_name", "price_scenario_name", "username"]
+      example: {"base_scenario_name": "Q1 Walmart", "price_scenario_name": "Scenario 1", "username": "alice"}
+    behavior:
+      - "Hard deletes a PriceScenario."
+      - "Deletes associated scenario files from storage."
+
+  - path: "/api/getBaseScenarioStatus"
+    method: "GET"
+    auth: optional
+    query_params:
+      required: ["base_scenario_name"]
+    behavior: "Returns status code for the named BaseScenario."
+
+  - path: "/api/getPriceScenarioStatus"
+    method: "GET"
+    auth: optional
+    query_params:
+      required: ["base_scenario_name", "price_scenario_name"]
+    behavior: "Returns status + status_label for the named PriceScenario."
+
+  # --------------------------------------------------------------------------
+  # Step 1 – Create Base Scenario
+  # --------------------------------------------------------------------------
+  - path: "/api/checkBaseScenarioNameUniqueness"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["base_scenario_name"]
+      example: {"base_scenario_name": "Q1 Walmart"}
+    behavior: "Returns {scenario_name, is_unique, message}."
+
+  - path: "/api/getFilterOptions"
+    method: "POST"
+    auth: optional
+    request_body:
+      optional:
+        - outlet_type: list[str]
+        - retailer: list[str]
+        - division: list[str]
+        - category: list[str]
+        - ppg: list[str]
+    behavior:
+      - "Loads master input data from storage."
+      - "Returns cascading dropdown options based on current selections."
+
+  - path: "/api/getWeekOptions"
+    method: "GET"
+    auth: optional
+    behavior:
+      - "Loads master input data from storage."
+      - "Returns next 52 week options based on the latest week in data."
+
+  - path: "/api/createBaseScenario"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["base_scenario_name", "start_year", "start_week"]
+      optional:
+        - outlet_type: list[str]
+        - retailer: list[str]
+        - division: list[str]
+        - category: list[str]
+        - ppg: list[str]
+        - upc: list[str]
+        - sub_segment: list[str]
+        - manufacturer: list[str]
+        - brand: list[str]
+    behavior:
+      - "Creates BaseScenario SQL row with status=Processing."
+      - "Starts background thread to build and upload base_scenario.csv (and present/absent CSVs)."
+      - "On success: stores KPI rollups + input_csv_blob_path and sets status=Complete; else status=Failed."
+
+  # --------------------------------------------------------------------------
+  # Step 2 – Create and Run Price Scenario
+  # --------------------------------------------------------------------------
+  - path: "/api/checkPriceScenarioNameUniqueness"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["base_scenario_name", "price_scenario_name"]
+    behavior: "Returns uniqueness result within the base scenario."
+
+  - path: "/api/getDataTemplate"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["id"]  # BaseScenario UUID
+    behavior:
+      - "Reads base_scenario.csv from storage."
+      - "Builds a grid template for UI with derived columns (new_price, price indexes, etc.)."
+
+  - path: "/api/createPriceScenario"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["id", "price_scenario_name", "data"]
+      notes:
+        - "id is BaseScenario UUID"
+        - "data is array of retailer×category×sku rows from getDataTemplate"
+    behavior:
+      - "Creates PriceScenario SQL row with status=Processing."
+      - "Starts background thread to compute year1 and year2 outputs and upload CSVs."
+      - "Persists output_csv_blob_path + output_csv_blob_path_year2 and KPI rollups; sets status=Completed on success."
+
+  # --------------------------------------------------------------------------
+  # Step 3 – Outputs (these DO read CSV storage)
+  # --------------------------------------------------------------------------
+  - path: "/api/dynamicFilter"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["id", "price_scenario_id"]
+      optional: ["filter_details"]
+    behavior:
+      - "Reads base_scenario.csv from storage."
+      - "Returns cross-filtered dropdown options + list of completed child scenarios for the base scenario."
+
+  - path: "/api/getOutputSummary"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["id", "price_scenarios"]
+      optional: ["filter_details"]
+    behavior:
+      - "Reads base_scenario.csv from storage."
+      - "Reads each selected price scenario year1/year2 CSV from storage."
+      - "Computes grouped KPIs (Sales / Trade Spending / Profit) comparing scenarios."
+
+  - path: "/api/getProductTransferSummary"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["id", "price_scenario_id", "retailer"]
+      optional: ["view_by", "year"]
+    behavior:
+      - "Reads price scenario output CSV for requested year."
+      - "Reads VTM intermediate CSV (vtm_year{year}.csv) from storage."
+      - "Builds Brand/PPG transfer pivot and returns columns+data."
+
+  - path: "/api/getChildScenarioRetailers"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["price_scenario_id"]
+    behavior:
+      - "Reads the price scenario output CSV from storage."
+      - "Returns distinct retailers."
+
+  - path: "/api/downloadPriceScenarioCsv"
+    method: "POST"
+    auth: optional
+    request_body:
+      required: ["price_scenario_id"]
+    behavior:
+      - "Reads year1 and year2 CSVs from storage (if present)."
+      - "Concatenates and streams as a CSV attachment."
+
+# -----------------------------------------------------------------------------
+# Code Generation Guidance (Views / Calculations / Serializers + Import Map)
+# This section is intentionally explicit so code-generation agents (eg. Claude)
+# can deterministically produce Django code that matches Rich Foods patterns.
+# -----------------------------------------------------------------------------
+views_spec:
+  style: "FBV"
+  enforcement:
+    - "All endpoints MUST be function-based views using @api_view. No ViewSets."
+    - "Protected endpoints MUST be decorated with @is_user_authenticated."
+    - "All endpoints MUST include @swagger_auto_schema with explicit request_body and responses."
+  threading_pattern:
+    description: "Fire-and-forget python threading for heavy CSV builds / calculations."
+    rules:
+      - "Set model.status = PROCESSING before starting the thread."
+      - "Thread target MUST be a top-level function (no closures over `request`)."
+      - "Inside thread: use try/except; on success set status = COMPLETE; on exception set status = FAILED."
+      - "Do NOT call thread.join() — thread is fire-and-forget."
+    example: |
+      @api_view(['POST'])
+      @is_user_authenticated
+      @swagger_auto_schema(request_body=BaseScenarioCreateSerializer, responses={202: BaseScenarioSerializer})
+      def createBaseScenario(request):
+          # Validate required fields
+          serializer = BaseScenarioCreateSerializer(data=request.data)
+          if not serializer.is_valid():
+              return Response({'errors': serializer.errors}, status=400)
+
+          base = BaseScenario.objects.create(
+              scenario_name=serializer.validated_data['base_scenario_name'],
+              created_by=request.user if hasattr(request, 'user') else None,
+              status=BaseScenario.PROCESSING,
+          )
+
+          def _build_and_upload(base_id, filters, start_year, start_week, volume_client):
+              try:
+                  # Use volume_client.read_from_volume to read master input if needed
+                  csv_path = build_base_scenario_csv(base_id, filters, start_year, start_week, volume_client)
+                  # compute KPIs and update model
+                  kpis = compute_bimbo_kpi_rollups(volume_client.read_from_volume(csv_path))
+                  BaseScenario.objects.filter(id=base_id).update(status=BaseScenario.COMPLETE, input_csv_blob_path=csv_path, **kpis)
+              except Exception as exc:
+                  BaseScenario.objects.filter(id=base_id).update(status=BaseScenario.FAILED)
+
+          thread = threading.Thread(target=_build_and_upload, args=(base.id, serializer.validated_data.get('filters', {}), serializer.validated_data['start_year'], serializer.validated_data['start_week'], volume_client))
+          thread.start()
+          return Response({'id': str(base.id)}, status=202)
+
+calculations_spec:
+  description: "Deterministic function signatures and docstrings agents must implement using pandas and volume_client IO."
+  rules:
+    - "All heavy data ops MUST use pandas DataFrames and volume_client.read_from_volume / upload_to_volume."
+    - "Thread target functions must NOT touch Django ORM — pass IDs and primitive args; ORM updates may occur in the thread after heavy IO."
+    - "KPI rollup functions MUST return dicts with keys matching model KPI field names."
+  functions:
+    - name: build_base_scenario_csv
+      signature: "def build_base_scenario_csv(base_scenario_id: UUID, filters: dict, start_year: int, start_week: int, volume_client) -> str"
+      returns: "path_to_uploaded_csv (str)"
+      docstring: |
+        Build the base scenario rows (SKU-level) according to filters and time window, write to a CSV,
+        upload to the Databricks volume via `volume_client.upload_to_volume(df, path)` and return the path.
+        Steps (must be explicit):
+          1. Load master input data using `volume_client.read_from_volume(master_path)` or accept a pre-loaded DataFrame.
+          2. Apply `filters` (each filter stored as JSON list string or literal "ALL").
+          3. Slice rows by `start_year` / `start_week` per business rules.
+          4. Compute any derived columns required by price templates (e.g., current_price, price_index).
+          5. Save as CSV and call `volume_client.upload_to_volume(df, target_path)`.
+          6. Return `target_path` (string).
+      edge_cases: |
+        - Empty DataFrame: create an empty CSV with headers and upload.
+        - Missing columns: raise ValueError with clear message (caller will mark status=FAILED).
+
+    - name: calculate_price_scenario
+      signature: "def calculate_price_scenario(price_scenario_id: UUID, base_csv_path: str, adjustments_df: pd.DataFrame, volume_client) -> dict"
+      returns: "{ 'year1_path': str, 'year2_path': str, 'kpis': dict }"
+      docstring: |
+        Apply pricing adjustments to the base CSV to compute year1 and year2 outputs.
+        Steps:
+          1. Read `base_csv_path` using `volume_client.read_from_volume` into a DataFrame.
+          2. Apply `adjustments_df` (merge on retailer×category×sku) to compute new_price fields.
+          3. Apply transfer/VTM logic if present: read vtm_year{n}.csv when required.
+          4. Produce `year1_df` and `year2_df` as outputs.
+          5. Upload both via `upload_to_volume` and compute KPI rollups using `compute_bimbo_kpi_rollups`.
+          6. Return dict with paths and `kpis` matching model KPI names.
+      edge_cases: |
+        - Division by zero in percent calculations: return None for percent fields.
+        - Missing rows in adjustments: treat as no-change.
+
+    - name: compute_bimbo_kpi_rollups
+      signature: "def compute_bimbo_kpi_rollups(df: pd.DataFrame) -> dict"
+      returns: "dict with keys: total_gross_revenue, total_units, total_gross_margin_pct, total_net_revenue, spend_pct_revenue, l1_contribution_margin_pct"
+      docstring: |
+        Compute exact KPIs required by the SQL models. Implementations MUST follow these formulas:
+          - total_gross_revenue: df['gross_sales'].sum()
+          - total_units: df['units'].sum()
+          - total_gross_margin_pct: (df['gross_margin'].sum() / df['gross_sales'].sum()) * 100 if gross_sales != 0 else None
+          - total_net_revenue: df['net_revenue'].sum()
+          - spend_pct_revenue: (df['trade_spend'].sum() / df['net_revenue'].sum()) * 100 if net_revenue != 0 else None
+          - l1_contribution_margin_pct: (df['l1_cm'].sum() / df['net_revenue'].sum()) * 100 if net_revenue != 0 else None
+        Edge handling:
+          - Missing expected columns must raise ValueError.
+          - Return floats or None; never NaN.
+
+    - name: compute_bimbo_output_summary
+      signature: "def compute_bimbo_output_summary(base_csv_path: str, price_csv_paths: list[str], filter_details: dict, volume_client) -> dict"
+      docstring: |
+        Read base CSV and price scenario CSVs and compute grouped comparisons. Return a dict matching
+        API response shape for `/api/getOutputSummary` (grouped KPIs per grouping fields + deltas).
+        Steps:
+          1. Read base CSV and each price CSV via `volume_client.read_from_volume`.
+          2. Group by requested dimensions and compute KPI rollups via `compute_bimbo_kpi_rollups`.
+          3. Compute percent and absolute deltas comparing scenario outputs to base.
+          4. Return serializable dict (lists of groups with KPI fields).
+
+    - name: read_from_volume
+      signature: "def read_from_volume(path: str, volume_client) -> pd.DataFrame"
+      docstring: "Wrapper around `volume_client.read_from_volume` that returns a pandas DataFrame and normalizes dtypes."
+
+    - name: upload_to_volume
+      signature: "def upload_to_volume(df: pd.DataFrame, path: str, volume_client) -> None"
+      docstring: "Wrapper around `volume_client.upload_to_volume` that enforces CSV format and returns the path on success."
+
+serializers_spec:
+  BaseScenarioCreateSerializer:
+    fields:
+      - base_scenario_name: CharField(required=True)
+      - start_year: IntegerField(required=True)
+      - start_week: IntegerField(required=True)
+      - filters: JSONField(required=False, default='')
+  BaseScenarioSerializer:
+    fields:
+      - id: UUID
+      - scenario_name: CharField
+      - status: IntegerField
+      - input_csv_blob_path: CharField
+      - kpis: DictField
+  PriceScenarioCreateSerializer:
+    fields:
+      - id: UUID (base_scenario id)
+      - price_scenario_name: CharField
+      - data: ListField(child=DictField)
+
+import_map:
+  purpose: "Map of generated files -> minimal imports the agents should include. Use as authoritative import list for codegen." 
+  files:
+    bimbo/models.py:
+      - "import uuid"
+      - "from django.db import models"
+      - "from authentication.models import Users"
+      - "from django.db.models import DO_NOTHING"
+    bimbo/calculations.py:
+      - "import pandas as pd"
+      - "from typing import Dict, List"
+      - "from databricks import volume_client  # use project's volume_client wrapper"
+    bimbo/serializers.py:
+      - "from rest_framework import serializers"
+      - "from .models import BaseScenario, PriceScenario"
+    bimbo/views.py:
+      - "from rest_framework.decorators import api_view"
+      - "from drf_yasg.utils import swagger_auto_schema"
+      - "from application.auth import is_user_authenticated"
+      - "import threading"
+      - "from .calculations import build_base_scenario_csv, compute_bimbo_kpi_rollups, calculate_price_scenario"
+
+generation_guidelines:
+  hard_rules:
+    - "Filters must be TextField storing JSON list string or the literal 'ALL' — never ArrayField or M2M."
+    - "All scenario models must use UUIDField(primary_key=True, default=uuid.uuid4, editable=False)."
+    - "Status integer field must use defined constants DELETED=0, DRAFT=1, PROCESSING=2, COMPLETE=3, FAILED=4."
+    - "No Django ORM calls inside heavy IO threads; ORM may be used only to set final status and store metadata."
+  style_rules:
+    - "Include __str__ and Meta.db_table / verbose_name on all models."
+    - "All functions must include type hints and complete docstrings with step-by-step behavior."
+
+automation_notes:
+  orchestrator_flow: ["synthesizer_agent", "models_agent", "calculations_agent", "serializers_agent", "views_agent", "urls_agent", "tests_agent", "integration_agent"]
+  validation_commands: |
+    python -m compileall .
+    python manage.py check
+    python manage.py makemigrations --dry-run application
+    pytest -q clients/rich_validation/output/tests.py
+
+# End of detailed code-generation guidance
