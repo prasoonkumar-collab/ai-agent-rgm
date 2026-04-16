@@ -193,7 +193,7 @@ def _infer_dtype(series: pd.Series) -> InferredDtype:
 
     # Try date conversion
     try:
-        dates = pd.to_datetime(non_null.head(100), errors="coerce", infer_datetime_format=True)
+        dates = pd.to_datetime(non_null.head(100), errors="coerce")
         if dates.notna().sum() / min(len(non_null), 100) > 0.8:
             return InferredDtype.DATE
     except Exception:

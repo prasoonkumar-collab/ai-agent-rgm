@@ -61,18 +61,40 @@ def main():
          logger.error(f"Context directory '{args.context_dir}' does not exist.")
          sys.exit(1)
 
+    # Auto-detect input files for the ingestion pipeline
+    csv_path = None
+    requirements_path = None
+    business_context_path = None
+
     for filename in os.listdir(args.context_dir):
-         if filename.endswith(".md") or filename.endswith(".csv") or filename.endswith(".yaml") or filename.endswith(".json"):
-             file_path = os.path.join(args.context_dir, filename)
+         file_path = os.path.join(args.context_dir, filename)
+         if filename.endswith(".csv"):
+             csv_path = os.path.abspath(file_path)
+         elif filename.endswith(".yaml") or filename.endswith(".yml"):
+             requirements_path = os.path.abspath(file_path)
+         elif filename.endswith(".md"):
+             business_context_path = os.path.abspath(file_path)
+
+         if filename.endswith((".md", ".csv", ".yaml", ".yml", ".json")):
              with open(file_path, "r", encoding="utf-8") as rf:
                  raw_tenant_payload += f"--- FILE: {filename} ---\n{rf.read()}\n\n"
 
-    # 3. Create dummy requirements object since we bypass the strict Pydantic model for Phase 1
+    logger.info(
+        "Detected input files",
+        csv=csv_path,
+        requirements=requirements_path,
+        business_context=business_context_path,
+    )
+
+    # 3. Create request with input file paths for the ingestion pipeline
     request = TenantOnboardingRequest(
         tenant_name=args.name,
-        reference_backend_dir="", # Deprecated
+        reference_backend_dir="",
         target_backend_dir=target_backend_dir,
-        requirements=TenantRequirements()
+        requirements=TenantRequirements(),
+        csv_path=csv_path,
+        requirements_path=requirements_path,
+        business_context_path=business_context_path,
     )
 
     # 4. Trigger the Multi-Agent Flow

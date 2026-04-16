@@ -1,7 +1,10 @@
 """
-AI Orchestrator – Pricing Router.
+AI Orchestrator – Pricing Router (Legacy).
+This router provides the /ask-pricing endpoint for natural language processing
+queries and a /health endpoint for service monitoring.
 
-Defines all endpoints under /api/v1/ for the RGM pricing AI assistant.
+NOTE:This is from the original pricing-query orchestrator. The primary
+workflow is now the tenant onboarding pipeline in onboard.py
 """
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ from app.schemas.pricing import (
     PricingRequest,
     PricingResponse,
 )
-from app.services.orchestrator import orchestrate_pricing_request
+
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -51,6 +54,8 @@ async def ask_pricing(request: PricingRequest) -> PricingResponse:
     """
     Main pricing endpoint — accepts user prompt, orchestrates LLM + tools,
     returns a summarised answer.
+    NOTE: This endpoint  requires a separate pricing orchestration service.
+    to be implemented. Currently returns a placeholder response.
     """
     logger.info(
         "ask_pricing_request",
@@ -59,23 +64,14 @@ async def ask_pricing(request: PricingRequest) -> PricingResponse:
         session_id=request.session_id,
     )
 
-    try:
-        response = await orchestrate_pricing_request(request)
-        logger.info(
-            "ask_pricing_response",
-            request_id=response.request_id,
-            tool_count=len(response.tool_executions),
-            total_tokens=response.total_tokens,
-        )
-        return response
-
-    except Exception as exc:
-        logger.error("ask_pricing_error", error=str(exc), exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Orchestration failed: {exc}",
-        ) from exc
-
+   #placeholder-the original orchestrate_pricing_request was removed
+   # when the orchestrator was rewritten for multi-agent code factory
+   raise HTTPException(
+    status_code=status.HTTP_501_NOT_IMPLEMENTED,
+    detail="The /ask-pricing endpoint requires the pricing query orchestrator,"
+    "which is not yet integrated into this version"
+    "Use /api/va/onboard-tenant for the code generation pipeline" 
+   )
 
 # ============================================================================
 # GET /api/v1/health
@@ -100,11 +96,11 @@ async def health_check() -> HealthResponse:
         django_reachable = False
 
     # Check OpenAI configuration
-    openai_configured = bool(settings.GEMINI_API_KEY and settings.GEMINI_MODEL)
+    gemini_configured = bool(settings.GEMINI_API_KEY and settings.GEMINI_MODEL)
 
     return HealthResponse(
-        status="healthy" if (django_reachable and openai_configured) else "degraded",
+        status="healthy" if (django_reachable and gemini_configured) else "degraded",
         version=settings.APP_VERSION,
         django_backend_reachable=django_reachable,
-        openai_configured=openai_configured,
+        gemini_configured=gemini_configured,
     )

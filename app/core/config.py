@@ -36,7 +36,7 @@ class Settings(BaseSettings):
         description="Gemini model name, e.g. gemini-2.5-flash, gemini-2.5-pro.",
     )
     GEMINI_MAX_TOKENS: int = Field(
-        default=4096,
+        default=65536,
         description="Max output tokens for LLM completions",
     )
     GEMINI_TEMPERATURE: float = Field(

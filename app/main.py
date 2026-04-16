@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.core.logging import get_logger, setup_logging
 from app.routers.onboard import router as onboard_router
+from app.routers.pricing import router as pricing_router
 from app.tools.executors import close_django_client
 
 settings = get_settings()
@@ -75,9 +76,10 @@ app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description=(
-        "Multi-tenant AI Orchestrator for Revenue Growth Management (RGM). "
-        "Routes pricing questions to the Django math engine or a secure code sandbox "
-        "using Azure OpenAI tool calling."
+        "Multi-Agent AI Software factory for RGM."
+        "Takes 3 input files (csv, business understanding md, requirements yaml)"
+        "Outputs a complete Django pricing backend"
+        "Using 10+ agents with verification and repair loops."
     ),
     docs_url="/swagger",
     redoc_url="/redoc",
@@ -100,7 +102,7 @@ app.add_middleware(
 # ── Register routers ──────────────────────────────────────────────────────
 
 app.include_router(onboard_router)
-
+app.include_router(pricing_router)
 
 # ── Root endpoint ──────────────────────────────────────────────────────────
 
