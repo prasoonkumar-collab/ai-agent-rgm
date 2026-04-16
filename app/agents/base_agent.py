@@ -329,6 +329,13 @@ class BaseAgent:
                 )
             elif tool_name == "read_generated_file":
                 return self._tool_read_generated_file(tool_args["relative_path"])
+            elif tool_name == "save_agent_memory":
+                return self._tool_save_agent_memory(
+                    tool_args.get("agent_name", self.agent_name),
+                    tool_args.get("learning_note", ""),
+                )
+            elif tool_name == "list_generated_files":
+                return self._tool_list_generated_files()
             else:
                 return {"success": False, "error": f"Unknown tool: {tool_name}"}
         except Exception as exc:
@@ -368,6 +375,33 @@ class BaseAgent:
         with open(full_path, "r", encoding="utf-8") as f:
             content = f.read()
         return {"success": True, "content": content, "path": relative_path}
+
+    def _tool_save_agent_memory(self, agent_name: str, learning_note: str) -> dict:
+        """Persist a learning note to the memory bank for error recovery."""
+        import datetime
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        memory_dir = os.path.join(base_dir, "memory_bank")
+        os.makedirs(memory_dir, exist_ok=True)
+
+        file_path = os.path.join(memory_dir, f"{agent_name}.markdown")
+        try:
+            timestamp = datetime.datetime.now().isoformat()
+            with open(file_path, "a", encoding="utf-8") as f:
+                f.write(f"\n### Memory Entry: {timestamp}\n")
+                f.write(f"{learning_note}\n")
+            return {"success": True, "message": f"Saved memory to {agent_name}.markdown"}
+        except Exception as exc:
+            return {"success": False, "error": f"Failed to save memory: {exc}"}
+
+    def _tool_list_generated_files(self) -> dict:
+        """List all Python files generated so far in the target backend."""
+        from pathlib import Path
+        target_path = Path(self.target_dir)
+        found = []
+        if target_path.exists():
+            for py_file in sorted(target_path.rglob("*.py")):
+                found.append(str(py_file.relative_to(target_path)))
+        return {"success": True, "files": found, "count": len(found)}
 
     # ------------------------------------------------------------------
     # Reference file loading

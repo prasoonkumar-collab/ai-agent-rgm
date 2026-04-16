@@ -66,7 +66,7 @@ async def ask_pricing(request: PricingRequest) -> PricingResponse:
 
    #placeholder-the original orchestrate_pricing_request was removed
    # when the orchestrator was rewritten for multi-agent code factory
-   raise HTTPException(
+    raise HTTPException(
     status_code=status.HTTP_501_NOT_IMPLEMENTED,
     detail="The /ask-pricing endpoint requires the pricing query orchestrator,"
     "which is not yet integrated into this version"
