@@ -420,6 +420,22 @@ async def orchestrate_tenant_generation(
 
         elapsed = round(time.time() - start_time, 2)
 
+        # ── Phase 5: Record Success to Memory Bank ────────────────────
+        if verification["passed"]:
+            logger.info("Phase 5: Recording success to memory bank for all agents")
+            for r in code_results:
+                if r.success and r.files_written:
+                    try:
+                        agent_class = AGENT_CLASSES.get(r.agent_name)
+                        if agent_class:
+                            agent = agent_class(target_dir=target_dir)
+                            agent._record_success(tenant_name, r.files_written)
+                    except Exception as exc:
+                        logger.warning(
+                            "Could not record success for %s: %s",
+                            r.agent_name, exc,
+                        )
+
         logger.info(
             "=== PIPELINE COMPLETE: %s (%.2fs, %d files, verified=%s) ===",
             tenant_name,

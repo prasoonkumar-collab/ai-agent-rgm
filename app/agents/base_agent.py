@@ -162,6 +162,37 @@ class BaseAgent:
                     "required": ["relative_path"],
                 },
             },
+            {
+                "name": "save_agent_memory",
+                "description": (
+                    "Save a critical technical deduction or lesson to your permanent memory bank. "
+                    "This will be loaded into your context on every future run so you never repeat "
+                    "the same mistake. Use this when you discover an important pattern, fix a bug, "
+                    "or learn something about a client's specific requirements."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "agent_name": {
+                            "type": "string",
+                            "description": "Your agent name (e.g., 'models_agent').",
+                        },
+                        "learning_note": {
+                            "type": "string",
+                            "description": "The detailed technical lesson to remember permanently.",
+                        },
+                    },
+                    "required": ["agent_name", "learning_note"],
+                },
+            },
+            {
+                "name": "list_generated_files",
+                "description": "List all files generated so far in the target backend.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                },
+            },
         ]
 
     # ------------------------------------------------------------------
@@ -187,8 +218,19 @@ class BaseAgent:
             # 1. Pre-load reference files into context
             ref_context = self._load_reference_files()
 
-            # 2. Build messages
+            # 1b. Load memory bank (learnings from past runs)
+            memory_notes = self._load_memory_bank()
+
+            # 2. Build messages — inject memory into system prompt
             system = self.system_prompt
+            if memory_notes:
+                system += (
+                    "\n\n## MEMORY BANK — Lessons from Past Runs\n"
+                    "The following are critical lessons you learned from previous client "
+                    "onboarding runs. **You MUST follow these rules** to avoid repeating "
+                    "past mistakes:\n\n"
+                    f"{memory_notes}\n"
+                )
             user = self.user_prompt({**context, "reference_files": ref_context})
 
             # 3. Determine model and token limit
@@ -430,8 +472,76 @@ class BaseAgent:
         return ref_files
 
     # ------------------------------------------------------------------
-    # Model / token selection
+    # Memory bank (learning over time)
     # ------------------------------------------------------------------
+
+    def _load_memory_bank(self) -> str:
+        """Load accumulated learning notes from past runs.
+
+        Each agent has a persistent memory file at:
+            memory_bank/{agent_name}.markdown
+
+        These contain lessons learned from verification failures, repair
+        cycles, and successful patterns discovered during past client
+        onboarding runs. The content is injected into the system prompt
+        so the agent never repeats the same mistake.
+
+        Returns
+        -------
+        str
+            Accumulated memory notes, or empty string if no memories exist.
+        """
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        memory_file = os.path.join(base_dir, "memory_bank", f"{self.agent_name}.markdown")
+
+        if not os.path.exists(memory_file):
+            logger.info("No memory bank found for %s (first run)", self.agent_name)
+            return ""
+
+        try:
+            with open(memory_file, "r", encoding="utf-8") as f:
+                content = f.read().strip()
+            if content:
+                # Count entries
+                entry_count = content.count("### Memory Entry:")
+                logger.info(
+                    "Loaded memory bank for %s: %d entries, %d chars",
+                    self.agent_name, entry_count, len(content),
+                )
+            return content
+        except Exception as exc:
+            logger.warning("Could not load memory bank for %s: %s", self.agent_name, exc)
+            return ""
+
+    def _record_success(self, tenant_name: str, files_written: list[str]) -> None:
+        """Record a successful generation to the memory bank.
+
+        Called after verification passes. Records which files were generated
+        and for which client, so the agent builds up a history of what works.
+
+        Parameters
+        ----------
+        tenant_name : str
+            Name of the client that was successfully onboarded.
+        files_written : list[str]
+            Relative paths of files this agent successfully generated.
+        """
+        import datetime
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        memory_dir = os.path.join(base_dir, "memory_bank")
+        os.makedirs(memory_dir, exist_ok=True)
+
+        file_path = os.path.join(memory_dir, f"{self.agent_name}.markdown")
+        try:
+            timestamp = datetime.datetime.now().isoformat()
+            with open(file_path, "a", encoding="utf-8") as f:
+                f.write(f"\n### Success Log: {timestamp}\n")
+                f.write(f"- Client: {tenant_name}\n")
+                f.write(f"- Files generated: {', '.join(files_written)}\n")
+                f.write(f"- All verification checks passed.\n")
+            logger.info("Recorded success for %s (client: %s)", self.agent_name, tenant_name)
+        except Exception as exc:
+            logger.warning("Could not record success: %s", exc)
 
     def _get_model(self) -> str:
         """Determine which Gemini model to use for this agent."""
